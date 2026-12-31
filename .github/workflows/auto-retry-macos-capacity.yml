@@ -1,0 +1,44 @@
+name: auto-retry-macos-capacity
+
+on:
+  workflow_run:
+    workflows: ["sheng macOS lab"]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 40
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Rerun only when GitHub failed to provide a macOS runner
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          sleep 20
+          jobs_json=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100")
+          echo "$jobs_json" | jq -r '.jobs[] | "job=\(.id) name=\(.name) runner=\(.runner_name // "none") conclusion=\(.conclusion)"'
+          hit=0
+          for j in $(echo "$jobs_json" | jq -r '.jobs[].id'); do
+            msg=$(gh api "repos/$REPO/check-runs/$j/annotations" --jq '.[].message' 2>/dev/null || true)
+            if [ -n "$msg" ]; then echo "$msg"; fi
+            if echo "$msg" | grep -Eqi 'not acquired by Runner|capacity constraints'; then hit=1; fi
+          done
+          runnerless=$(echo "$jobs_json" | jq '[.jobs[] | select(.conclusion=="failure" and ((.runner_name//"")==""))] | length')
+          if [ "$runnerless" -gt 0 ]; then hit=1; fi
+          if [ "$hit" = "1" ]; then
+            echo "Capacity/runner acquisition failure on attempt $ATTEMPT; rerunning failed jobs."
+            gh run rerun "$RUN_ID" --failed
+          else
+            echo "Not a runner-capacity failure; leaving it failed for inspection."
+          fi
