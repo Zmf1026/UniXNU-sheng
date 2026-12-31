@@ -37,8 +37,8 @@ jobs:
           runnerless=$(echo "$jobs_json" | jq '[.jobs[] | select(.conclusion=="failure" and ((.runner_name//"")==""))] | length')
           if [ "$runnerless" -gt 0 ]; then hit=1; fi
           if [ "$hit" = "1" ]; then
-            echo "Capacity/runner acquisition failure on attempt $ATTEMPT; rerunning failed jobs."
-            gh run rerun "$RUN_ID" --failed
+            echo "Capacity failure on attempt $ATTEMPT; rerunning failed jobs."
+            gh run rerun "$RUN_ID" --failed --repo "$REPO"
           else
             echo "Not a runner-capacity failure; leaving it failed for inspection."
           fi
